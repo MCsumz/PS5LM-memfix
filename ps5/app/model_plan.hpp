@@ -35,9 +35,9 @@ struct ModelInfo {
     uint32_t    n_ctx_train     = 0;
     uint32_t    n_expert        = 0;   // 0: dense
     uint64_t    state_bytes     = 0;   // recurrent state, all layers (f32)
+    double      bias_bytes      = 0;   // attention bias buffers, per context token and ubatch token
     uint32_t    n_embd          = 0;   // embedding_length: the width a projector must feed
     uint32_t    projection_dim  = 0;   // a projector's output width (clip.vision/audio.projection_dim), 0: unknown
-    double      bias_bytes      = 0;   // attention bias buffers, per context token and ubatch token
     std::string mmproj;                // a vision projector beside the model, or empty
     uint64_t    mmproj_bytes    = 0;
     std::string projector_type;        // clip.projector_type: the projector's own, or the paired one's
@@ -65,6 +65,13 @@ ModelInfo read_model_info(const std::string & path);
 // Bytes of KV cache per token of context, for a cache type ("f16", "q8_0", "q4_0"):
 // the full-attention layers. Sliding-window layers add a fixed amount (plan_model).
 double kv_bytes_per_token(const ModelInfo & m, const std::string & type);
+
+// The Vulkan scratch flash attention takes for an f16 copy of one layer's K and
+// V when the cache is quantized (ggml-vulkan's prealloc_x), at that many cache
+// tokens. ggml-vulkan grows it with the context during a chat; the app makes it
+// at this size at load (GGML_VK_PREALLOC_X, patches/0029), so plans count it.
+// 0 for an f16 cache, read in place, and for a ubatch under 64, never copied.
+uint64_t fa_scratch_bytes(const ModelInfo & m, const std::string & type, uint32_t tokens, uint32_t ubatch);
 
 struct Preset {
     const char * match;      // case-insensitive substring of the file or model name
@@ -104,6 +111,7 @@ struct Plan {
     std::string kv_type;      // cache type for K and V
     double      weights_gib  = 0;
     double      kv_gib       = 0;
+    uint64_t    scratch_bytes = 0;  // GGML_VK_PREALLOC_X: flash attention's f16 copy of the cache
     double      state_gib    = 0;
     double      reserve_gib  = 0;   // compute buffers and the CPU side
     double      total_gib    = 0;

@@ -5,6 +5,21 @@ Versions follow [semver](https://semver.org). The app's version is set in
 `v<version>` and ships `ps5lm-app-v<version>.zip` (see `scripts/release-app.sh`).
 v0.1.x are the upstream payload releases by cobanov.
 
+## [memfix10] - 2026-12-05
+
+PS5LM-memfix10 (this fork, [MCsumz/PS5LM-memfix](https://github.com/MCsumz/PS5LM-memfix)): PS5LM
+`main` 7d00301 with #114 and #137 merged before upstream does, and one change of its own. Their
+entries are in [Unreleased] below.
+
+- **The PS5 Pro gives PS5LM 1.19 GiB more.** `param.json`'s `attribute3` carries bit 23
+  (`0x400000`), the one a game's PS5 Pro patch sets. On a Pro the title's direct memory pool grows
+  from 12.1875 to 13.375 GiB, and the planner uses it by itself: Qwen 3.8 27B UD-Q2_K_XL at 64k
+  gets a `q8_0` cache instead of `q4_0`, at the same speed. A Fat keeps 12.1875 GiB and runs as
+  before. Checked on both consoles side by side (`docs/UPSTREAM-TESTS.md`).
+- From memfix9, now in `main`: #113, #117, #123, #124, and #127 in place of memfix9's own #122 fix.
+- #137 replaces memfix8's `patches/0010`: flash attention's K/V scratch is made at its largest the
+  first time it grows, in the context that runs the model's attention.
+
 ## [memfix9] - 2026-11-28
 
 PS5LM-memfix9 (this fork, [MCsumz/PS5LM-memfix](https://github.com/MCsumz/PS5LM-memfix)): PS5LM
@@ -301,6 +316,31 @@ own. Their entries are in [Unreleased] below.
   build against one CPU RPC worker, with and without flash attention.
 
 ### Fixed
+- **Free memory no longer shrinks as a chat grows with a quantized cache** (#98). With a `q8_0` or
+  `q4_0` cache, ggml-vulkan's flash attention copies a layer's K and V to f16 in a scratch buffer
+  (`prealloc_x`) for every prompt batch of 64 tokens or more, sized to the context so far: as a
+  chat grew the buffer was replaced by a larger one, the old one freed only later, and a plan that
+  fit at load could run the pool out mid-chat. `patches/0029` makes the buffer once, at the size
+  `GGML_VK_PREALLOC_X` gives, the first time flash attention needs it: in the context that runs
+  the model's attention, not in the one a model load makes for its uploads (which is created
+  first) nor in an image encoder's. The app sets the size from the plan (256 MiB for a 9B at 64k),
+  and the planner counts it, so a quantized cache's plan is about that much larger and what a
+  model holds after its first prompt is what it keeps; `env.txt` can set the variable itself.
+  From @MCsumz's fork, [PS5LM-memfix](https://github.com/MCsumz/PS5LM-memfix), where the pool
+  stayed within 0.02 GiB from 6k to 26k tokens (Qwen 3.5 9B, 64k, `q8_0`, an older llama.cpp).
+- **The planner counts only a hybrid model's attention layers as KV cache** (#107). Files that
+  list `attention.head_count_kv` per layer (Nemotron-H, Granite 4 hybrid, LFM2, Jamba) give a
+  cache only to the layers where it is not zero, and the recurrent state to the layers llama.cpp
+  makes recurrent: those without KV heads, and on Nemotron-H also without a feed-forward. Before,
+  every layer counted as attention: Nemotron Nano 9B v2 (56 layers, 4 attention) got a 64k `q4_0`
+  cache planned at about 3.9 GiB and no Mamba state. Now it is 64k `q8_0`, 0.53 GiB of cache and
+  0.14 GiB of state. Pure Mamba files now count their state, and Falcon-H1 both.
+- **A model loads again with File tools on** (#122). Since llama.cpp d2bceda3d, llama-server
+  refuses to start server tools on a non-loopback address without an API key, and the app
+  serves on the LAN with File tools on by default, so every model load failed. The app now
+  passes `--allow-unauthenticated-tools` with `--tools`, which is what 0.11.0 did: the tools
+  were reachable from the LAN without a key, inside the scratch folder (patches/0003). An API
+  key in Settings is #78.
 - **Suggested downloads no longer fail their checksum when a repository re-uploads a file**
   (#105). The entries pin each file's size and sha256 but were fetched from `resolve/main/`, so
   once a repository replaced a file, the download got the new one, failed "the checksum does not
@@ -345,13 +385,6 @@ own. Their entries are in [Unreleased] below.
   `convert_hf_to_gguf.py` writes them: older LLaVA-style projectors store the CLIP's own
   `projection_dim` there (768), and they, like any projector without the key, are paired by name
   as before. `ps5/app/model_plan_test.cpp` covers the three cases and a legacy LLaVA pair.
-- **The planner counts only a hybrid model's attention layers as KV cache** (#107). Files that
-  list `attention.head_count_kv` per layer (Nemotron-H, Granite 4 hybrid, LFM2, Jamba) give a
-  cache only to the layers where it is not zero, and the recurrent state to the layers llama.cpp
-  makes recurrent: those without KV heads, and on Nemotron-H also without a feed-forward. Before,
-  every layer counted as attention: Nemotron Nano 9B v2 (56 layers, 4 attention) got a 64k `q4_0`
-  cache planned at about 3.9 GiB and no Mamba state. Now it is 64k `q8_0`, 0.53 GiB of cache and
-  0.14 GiB of state. Pure Mamba files now count their state, and Falcon-H1 both.
 - **A test keeps a streamed reply's keep-alive connection in check.** Until the llama.cpp move,
   llama-server's chunk provider called `done()` and then returned false, and cpp-httplib counted
   that as a cancelled response: it closed the connection right after one that advertised

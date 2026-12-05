@@ -76,3 +76,30 @@ the next message keeps. Posted on
 |---|---|---|
 | sends the thinking back | 24 of 276 tokens (8.7 %) | 274 of 276 (99.3 %) |
 | sends none (Open WebUI) | 269 of 269 (100 %) | 269 of 269 (100 %) |
+
+## 5 December 2026: Fat and Pro side by side, and the PS5 Pro flag
+
+The same model on both consoles, `scripts/ps5lm-modeltest.py` run on both at once, identical
+settings (64k cap, cache `auto`): Qwen3.8-27B-UD-Q2_K_XL.
+
+Without any change, Vulkan sees both GPUs the same way (`RADV NAVI21`, int dot 0, matrix cores
+none) and both titles get a 12.1875 GiB pool; only the CPU side differs (2.13 GiB on the Fat, 2.60
+on the Pro). With `param.json` `attribute3` = `0x400000` ("PS5 Pro supported", the bit a game's Pro
+patch sets), the Pro's pool is 13.375 GiB after a plain restart. memfix10 carries it:
+
+| memfix10 | PS5 Fat | PS5 Pro | Pro / Fat |
+|---|---|---|---|
+| Pool, free before the model | 12.19, 11.79 GiB | **13.38, 12.97 GiB** | |
+| Plan | 64k, q4_0, 11.7 of 11.8 GiB | 64k, **q8_0**, 12.7 of 13.0 GiB | |
+| Free when ready | 0.80 GiB | 0.99 GiB | |
+| Prompt, 3,266 tokens | 122.7 tok/s | 177.0 tok/s | 1.44 |
+| Generation, 256 tokens | 20.2 tok/s | 29.5 tok/s | 1.46 |
+| Agent turn's 10.2k prompt read again | 107.8 s | 69.9 s | 1.54 |
+| Follow-up, 4 new tokens on 10.3k cached | 16.9 to 24.9 s | 12.5 to 12.6 s | |
+| Template: prompt kept by the next turn | 100 % | 100 % | |
+
+On memfix9 (no flag) the Pro ran the same model at 174.0 / 29.1 tok/s with a q4_0 cache, so the
+q8_0 cache costs nothing. The Fat with the flag behaves as before (12.1875 GiB, same speeds).
+The public figures are 36 vs 60 compute units and 448 vs 576 GB/s.
+
+![memfix10 on a PS5 Fat and a PS5 Pro, the same model](media/memfix/fat-vs-pro-memfix10.png)

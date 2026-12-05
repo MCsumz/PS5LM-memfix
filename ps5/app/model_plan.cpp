@@ -58,7 +58,15 @@ struct Reader {
         return s;
     }
     void skip(uint64_t n) {
-        if (f ? std::fseek(f, (long) n, SEEK_CUR) != 0 : pos + n > size) {
+        if (f && n <= 4096) {
+            // Keep small metadata skips sequential so stdio can reuse its read
+            // buffer. In particular, GGUF tokenizer string arrays contain
+            // hundreds of thousands of short strings.
+            char scratch[4096];
+            if (read(scratch, (size_t) n) != n) {
+                bad = true;
+            }
+        } else if (f ? std::fseek(f, (long) n, SEEK_CUR) != 0 : pos + n > size) {
             bad = true;
         }
         pos += f ? 0 : n;
@@ -278,9 +286,6 @@ ModelInfo parse_model_info(Reader r, const std::string & path, uint64_t file_byt
     m.value_length    = (uint32_t) num("attention.value_length", head_dim);
     m.full_attn_every = (uint32_t) std::max<uint64_t>(1, num("full_attention_interval", 1));
     m.n_ctx_train     = (uint32_t) num("context_length");
-    // Sliding-window attention with its layers listed (true: a window layer),
-    // as llama.cpp reads it. A pattern only in llama.cpp's code (Gemma) or a
-    // single number is counted as full attention, which over-reserves.
     // Which layers keep a KV cache and which a recurrent state, by llama.cpp's
     // rule for the architecture. A per-layer head_count_kv (Nemotron-H, Granite
     // 4 hybrid, LFM2, Jamba) gives a cache only to its non-zero layers; the
@@ -312,6 +317,9 @@ ModelInfo parse_model_info(Reader r, const std::string & path, uint64_t file_byt
     }
     uint64_t n_rec = std::count(is_rec.begin(), is_rec.end(), 1);
 
+    // Sliding-window attention with its layers listed (true: a window layer),
+    // as llama.cpp reads it. A pattern only in llama.cpp's code (Gemma) or a
+    // single number is counted as full attention, which over-reserves.
     const auto pattern = sums.find(a + "attention.sliding_window_pattern");
     if (pattern != sums.end() && num("attention.sliding_window")) {
         m.n_swa_layers = (uint32_t) std::min<uint64_t>(pattern->second, m.n_kv_layers());
@@ -368,6 +376,11 @@ ModelInfo parse_model_info(Reader r, const std::string & path, uint64_t file_byt
 ModelInfo read_model_info(const std::string & path) {
     Reader r;
     r.f = std::fopen(path.c_str(), "rb");
+    if (r.f) {
+        // A larger stdio buffer reduces refill overhead while walking GGUF
+        // metadata. Small skips stay sequential in Reader::skip() above.
+        std::setvbuf(r.f, nullptr, _IOFBF, 1 << 20);
+    }
     ModelInfo m = parse_model_info(r, path, 0);
     m.mmproj = find_mmproj(path, m.n_embd);
     if (!m.mmproj.empty()) {
@@ -375,6 +388,9 @@ ModelInfo read_model_info(const std::string & path) {
         m.mmproj_bytes = stat(m.mmproj.c_str(), &st) == 0 ? (uint64_t) st.st_size : 0;
         Reader pr;
         pr.f = std::fopen(m.mmproj.c_str(), "rb");
+        if (pr.f) {
+            std::setvbuf(pr.f, nullptr, _IOFBF, 1 << 20);
+        }
         m.projector_type = parse_model_info(pr, m.mmproj, 0).projector_type;
     }
     return m;
@@ -398,6 +414,13 @@ double kv_bytes_per_layer_token(const ModelInfo & m, const std::string & type) {
 
 double kv_bytes_per_token(const ModelInfo & m, const std::string & type) {
     return (m.n_kv_layers() - m.n_swa_layers) * kv_bytes_per_layer_token(m, type);
+}
+
+uint64_t fa_scratch_bytes(const ModelInfo & m, const std::string & type, uint32_t tokens, uint32_t ubatch) {
+    if (type == "f16" || ubatch < 64) {
+        return 0;
+    }
+    return (uint64_t) m.n_head_kv * (m.key_length + m.value_length) * tokens * 2;
 }
 
 // Sampling as each model's authors recommend it. Settings the planner works
@@ -507,12 +530,16 @@ Plan plan_model(const ModelInfo & m, double budget_gib, uint32_t ctx_cap, const 
             const double   kv         = (kv_bytes_per_token(m, t) * ctx +
                                  m.n_swa_layers * kv_bytes_per_layer_token(m, t) * swa_tokens) / kGiB;
             const double bias  = m.bias_bytes * ctx * p.ubatch / kGiB;
-            const double total = p.weights_gib + kv + bias + p.state_gib + p.reserve_gib;
+            // Flash attention copies the largest layer: a full-attention one
+            // holds the whole context, a window layer only its window.
+            const uint64_t scratch = fa_scratch_bytes(m, t, m.n_kv_layers() > m.n_swa_layers ? ctx : swa_tokens, p.ubatch);
+            const double total = p.weights_gib + kv + bias + scratch / kGiB + p.state_gib + p.reserve_gib;
             if (total <= budget_gib) {
                 p.fits = true;
                 p.ctx = ctx;
                 p.kv_type = t;
                 p.kv_gib = kv;
+                p.scratch_bytes = scratch;
                 p.total_gib = total;
                 break;
             }
