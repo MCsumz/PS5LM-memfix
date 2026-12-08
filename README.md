@@ -22,9 +22,9 @@
 >
 > | Fix | What changes | Upstream |
 > |---|---|---|
-> | **PS5 Pro memory** | Marked as PS5 Pro supported, so the Pro gives PS5LM 13.4 GB instead of 12.2: Qwen 3.8 27B gets a q8_0 cache at 64k (q4_0 before), at the same speed. No change on the Fat | memfix10, new |
+> | **PS5 Pro memory** | Marked as PS5 Pro supported, so the Pro gives PS5LM 13.4 GB instead of 12.2: Qwen 3.8 27B gets a q8_0 cache at 64k (q4_0 before), at the same speed. No change on the Fat | ✅ [#146](https://github.com/cobanov/PS5LM/pull/146) |
 > | Flash attention scratch | Made once, at its largest, the first time a chat needs it, so a long chat no longer loses memory to it (−0.05 GiB over 48k, was −0.36) | [#137](https://github.com/cobanov/PS5LM/pull/137) |
-> | Projector pairing | A model gets only a vision projector that fits it; Qwen 3.8 27B fits on the Fat again (64k, q4_0) | [#114](https://github.com/cobanov/PS5LM/pull/114) |
+> | Projector pairing | A model gets only a vision projector that fits it; Qwen 3.8 27B fits on the Fat again (64k, q4_0) | ✅ [#114](https://github.com/cobanov/PS5LM/pull/114) |
 > | Memory | The title heap gives freed memory back, so long chats and photo runs stay level | ✅ [#110](https://github.com/cobanov/PS5LM/pull/110) |
 > | Connections | Tool calls no longer end in "Server Connection Error" | ✅ [#103](https://github.com/cobanov/PS5LM/pull/103), test [#113](https://github.com/cobanov/PS5LM/pull/113) |
 > | Prompt cache (Qwen3.5) | A follow-up message takes seconds, not minutes | ✅ [#88](https://github.com/cobanov/PS5LM/pull/88) |
