@@ -5,12 +5,13 @@
 #
 #   scripts/build-in-container.sh      build/app-ps5/title/PPSA99575
 #   BUILD_JOBS=4 ...                   compiler jobs (default: the Docker VM's CPUs)
-#   PS5LM_PREBUILT_UI=OFF ...          omit llama-server's browser chat UI
+#   PS5LM_RELEASE_UI=OFF ...           omit llama-server's browser chat UI
 #
-# First runs scripts/test-native-build.sh (pinned SDK, runtime, patched RADV,
-# the title and its static checks, without the browser UI), then packages again
-# with the browser UI as a release has it. Dependencies stay in the Docker
-# volume ps5lm-deps between runs; `docker volume rm ps5lm-deps` starts over.
+# Runs scripts/test-native-build.sh (pinned SDK, runtime, patched RADV, the
+# title and its static checks) with the browser UI built from the pinned
+# llama.cpp, then scripts/release-app.sh, as CI does for a release.
+# Dependencies stay in the Docker volume ps5lm-deps between runs;
+# `docker volume rm ps5lm-deps` starts over.
 set -euo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,26 +29,30 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       meson pkgconf flex bison python3 python3-mako python3-yaml python3-packaging python3-setuptools \
       zlib1g-dev libzstd-dev libffi-dev libedit-dev libxml2-dev libvulkan-dev glslc ffmpeg xxd patch \
     && rm -rf /var/lib/apt/lists/*
-ENV PATH=/usr/lib/llvm-19/bin:$PATH LLVM_CONFIG=/usr/bin/llvm-config-19
+# The Node version of CI's release build, for the browser UI.
+RUN curl -fsSLo /tmp/node.tar.xz https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz \
+    && echo "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17  /tmp/node.tar.xz" | sha256sum -c - \
+    && mkdir -p /opt/node && tar -xJf /tmp/node.tar.xz -C /opt/node --strip-components=1 && rm /tmp/node.tar.xz
+ENV PATH=/usr/lib/llvm-19/bin:/opt/node/bin:$PATH LLVM_CONFIG=/usr/bin/llvm-config-19
 EOF
 
 # The checkout at its own path, and the repository's git directory too: a
 # worktree's .git and its submodules point there by absolute path.
 git_dir=$(cd "$root" && cd "$(git rev-parse --git-common-dir)" && pwd)
 docker run --rm --platform linux/amd64 -v "$root:$root" -v "$git_dir:$git_dir" -v ps5lm-deps:/deps -w "$root" \
-    -e BUILD_JOBS="$jobs" -e PS5LM_NATIVE_SOURCES=/deps -e PS5LM_PREBUILT_UI="${PS5LM_PREBUILT_UI:-ON}" \
+    -e BUILD_JOBS="$jobs" -e PS5LM_NATIVE_SOURCES=/deps -e PS5LM_RELEASE_UI="${PS5LM_RELEASE_UI:-ON}" \
     -e PS5LM_STEP_TIMEOUT="${PS5LM_STEP_TIMEOUT:-14400}" \
     "$image" bash -euo pipefail -c '
         # The checkout belongs to the host user, not the container root.
         for d in "$PWD" "$PWD/third_party/llama.cpp" "$PWD/third_party/ps5-homebrew-ui"; do
             git config --global --add safe.directory "$d"
         done
-        prebuilt_ui=$PS5LM_PREBUILT_UI
+        # test-native-build.sh wants no browser assets in the source tree.
+        dist=third_party/llama.cpp/ui/apps/chat/dist
+        rm -rf "$dist"
+        trap "rm -rf $dist" EXIT
         scripts/test-native-build.sh
-        if [ "$prebuilt_ui" != OFF ]; then
-            PS5_VULKAN_ROOT=/deps/PS5_Vulkan PS5_PAYLOAD_SDK_FORK=/deps/PS5_PayloadSDK \
-                CMAKE_BUILD_PARALLEL_LEVEL="$BUILD_JOBS" PS5LM_PREBUILT_UI=ON scripts/build-app.sh
-        fi
+        scripts/release-app.sh
     '
 title_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["titleId"])' "$root/ps5/app/sce_sys/param.json")
 echo "build-in-container: $root/build/app-ps5/title/$title_id"
