@@ -10,12 +10,53 @@
 </p>
 
 <p align="center">
-  <b><a href="https://github.com/cobanov/PS5LM/releases/latest">Get the app</a></b> ·
+  <b><a href="https://github.com/cobanov/PS5LM/releases/latest">Get PS5LM</a></b> ·
+  <a href="https://github.com/MCsumz/PS5LM-memfix/releases/latest">memfix11</a> ·
   <a href="https://prosperostore.net/app/PPSA99575/">ProsperoStore</a> ·
   <a href="https://ps5lm.cobanov.dev">Website</a> ·
   <a href="#try-it">Get started</a> ·
   <a href="https://github.com/cobanov/PS5LM/issues">Issues</a>
 </p>
+
+> [!IMPORTANT]
+> **PS5LM-memfix's fixes are now in PS5LM itself**, all but #137, since
+> [PS5LM v0.12.0](https://github.com/cobanov/PS5LM/releases/tag/v0.12.0). **memfix11 is
+> [PS5LM v0.13.0](https://github.com/cobanov/PS5LM/releases/tag/v0.13.0) plus #137**, for long chats
+> with a quantized cache; it passed the host tests and package checks but has not run on a console
+> yet. Otherwise use the [official release](https://github.com/cobanov/PS5LM/releases/latest). Once
+> #137 is in a PS5LM release, this fork will be archived.
+>
+> | Fix | What changes | In PS5LM |
+> |---|---|---|
+> | PS5 Pro memory | Marked as PS5 Pro supported, so the Pro gives PS5LM 13.4 GB instead of 12.2: Qwen 3.8 27B gets a q8_0 cache at 64k (q4_0 before), at the same speed | ✅ v0.12.0, [#146](https://github.com/cobanov/PS5LM/pull/146) |
+> | Projector pairing | A model gets only a vision projector that fits it; Qwen 3.8 27B fits on the Fat again | ✅ v0.12.0, [#114](https://github.com/cobanov/PS5LM/pull/114) |
+> | Memory | The title heap gives freed memory back, so long chats and photo runs stay level | ✅ v0.12.0, [#110](https://github.com/cobanov/PS5LM/pull/110) |
+> | Connections | Tool calls no longer end in "Server Connection Error" | ✅ v0.12.0, [#103](https://github.com/cobanov/PS5LM/pull/103), test [#113](https://github.com/cobanov/PS5LM/pull/113) |
+> | Prompt cache (Qwen3.5) | A follow-up message takes seconds, not minutes | ✅ v0.12.0, [#88](https://github.com/cobanov/PS5LM/pull/88) |
+> | Media marker | Chats no longer fail with "Failed to tokenize prompt" | ✅ v0.12.0, [#112](https://github.com/cobanov/PS5LM/pull/112) |
+> | Suggested downloads | Fetched from the commit their checksums are pinned at | ✅ v0.12.0, [#116](https://github.com/cobanov/PS5LM/pull/116) |
+> | Hybrid models | Nemotron Nano 9B v2 plans 64k q8_0 in 7.6 GiB (was q4_0 in 11.0) | ✅ v0.12.0, [#117](https://github.com/cobanov/PS5LM/pull/117) (chukfinley) |
+> | MiniCPM-V 4.7 | 99.3 % of an agent turn stays cached (was 8.7 %) | ✅ v0.12.0, [#123](https://github.com/cobanov/PS5LM/pull/123) |
+> | File tools | llama-server starts with File tools on (the default) | ✅ v0.12.0, [#127](https://github.com/cobanov/PS5LM/pull/127) |
+> | Mac host build | `scripts/build-fleet-host.sh` links on macOS | ✅ v0.12.0, [#124](https://github.com/cobanov/PS5LM/pull/124) |
+> | Flash attention scratch | Made once, at its largest, so a long chat with a quantized cache no longer loses memory to it (−0.05 GiB over 48k, was −0.36) | ⏳ [#137](https://github.com/cobanov/PS5LM/pull/137), approved by cobanov, not merged yet; in memfix11 |
+>
+> **Tested on a PS5 Fat and a PS5 Pro side by side** (memfix10, 5 December 2026, Qwen 3.8 27B
+> UD-Q2_K_XL at 64k, `scripts/ps5lm-modeltest.py` on both at once):
+>
+> | | PS5 Fat | PS5 Pro |
+> |---|---|---|
+> | Memory for the model | 12.2 GB | **13.4 GB** |
+> | Cache the planner picks | q4_0 | **q8_0** |
+> | Prompt, 3,266 tokens | 122.7 tok/s | 177.0 tok/s (×1.44) |
+> | Generation | 20.2 tok/s | 29.5 tok/s (×1.46) |
+> | Re-reading a 10k-token chat | 107.8 s | 69.9 s |
+>
+> <img src="docs/media/memfix/fat-vs-pro-memfix10.png" alt="PS5LM memfix10 on a PS5 Fat (20.9 tokens per second, 11.7 of 12.2 GB) and a PS5 Pro (30.1 tokens per second, 13.0 of 13.4 GB), the same model">
+>
+> More in [docs/UPSTREAM-TESTS.md](docs/UPSTREAM-TESTS.md); 11 models on memfix8 in
+> [docs/MODEL-TESTS.md](docs/MODEL-TESTS.md). The rest of this README is PS5LM's as of v0.13.0;
+> report problems [upstream](https://github.com/cobanov/PS5LM/issues).
 
 > **New: decision models, powered by [Ollaya](https://ollaya.dev).** PS5LM now runs Jev-like
 > decision models (d1, Clef, OpenJev and more) on the GPU and answers the same `/v1/systemone`
